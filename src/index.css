@@ -163,6 +163,14 @@ th { color: var(--muted); }
 
 .result { font-size: 1.1rem; font-weight: 700; margin-top: 16px; }
 
+.diagram { margin: 20px 0; }
+.diagram svg { width: 100%; height: auto; display: block; }
+.diagram figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 8px; }
+.loss-curve svg { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; }
+
+.code-block { font-size: 0.85rem; line-height: 1.5; text-align: left; }
+.code-block code { white-space: pre; }
+
 footer { color: var(--muted); font-size: 0.9rem; margin-top: 32px; }
 
 @media (max-width: 640px) {

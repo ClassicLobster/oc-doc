@@ -3,6 +3,8 @@ import NextTokenExplorer from './components/NextTokenExplorer.jsx'
 import EmbeddingExplorer from './components/EmbeddingExplorer.jsx'
 import AttentionExplorer from './components/AttentionExplorer.jsx'
 import TemperatureDemo from './components/TemperatureDemo.jsx'
+import TransformerDiagram from './components/TransformerDiagram.jsx'
+import LossCurve from './components/LossCurve.jsx'
 import Quiz from './components/Quiz.jsx'
 
 const MODULES = [
@@ -12,6 +14,7 @@ const MODULES = [
   { id: 'training', n: '4', title: 'Training stages' },
   { id: 'inference', n: '5', title: 'Inference' },
   { id: 'agents', n: '6', title: 'LLMs as agents' },
+  { id: 'building', n: '7', title: 'Building with LLMs' },
 ]
 
 export default function App() {
@@ -125,6 +128,15 @@ export default function App() {
           recurrent networks. The price is quadratic cost in sequence length:
           attention over n tokens is O(n²).
         </p>
+        <p>
+          Attention itself has no sense of order — shuffle the tokens and the
+          attention scores shuffle with them. So positional information is
+          added to the embeddings at the input, usually as a rotation of the
+          query and key vectors (RoPE) that depends on each token&apos;s
+          position. That is what lets the model tell &ldquo;dog bites
+          man&rdquo; from &ldquo;man bites dog&rdquo;.
+        </p>
+        <TransformerDiagram />
         <AttentionExplorer />
       </section>
 
@@ -158,6 +170,53 @@ export default function App() {
           plausible. Modern variants (DPO and friends) skip the explicit
           reward model and optimise directly on preference pairs.
         </p>
+        <h3>How the weights actually move</h3>
+        <p>
+          Training is gradient descent on the loss. For each batch of text,
+          the model computes the loss, works out how every weight contributed
+          to it, and nudges every weight a small step downhill:
+        </p>
+        <pre className="formula"><code>θ ← θ − η · ∇L(θ)</code></pre>
+        <p>
+          Here θ is all the model&apos;s weights, L is the loss, ∇L(θ) is the
+          gradient — the direction in weight space that increases the loss
+          fastest — and η (eta) is the learning rate, the step size. The
+          gradient itself is computed by backpropagation: the chain rule
+          applied layer by layer, from the loss backwards through the network,
+          so each weight learns how much it was to blame for the error.
+        </p>
+        <p>
+          In practice nobody uses plain gradient descent. Adam is the
+          standard optimiser: it keeps a running average of past gradients
+          (momentum, so updates keep moving through noisy batches) and a
+          running average of past squared gradients, and gives each parameter
+          its own adaptive step size — large for parameters that have barely
+          moved, small for ones that have been jumping around. Two practical
+          tradeoffs follow. A learning rate too high overshoots and the loss
+          diverges; too low and training crawls. A larger batch gives a
+          cleaner gradient estimate and uses the hardware better, but with
+          diminishing returns — beyond a point you are just burning compute
+          for a slightly less noisy step.
+        </p>
+        <h3>Scaling laws</h3>
+        <p>
+          The most surprising empirical finding in LLM training is how
+          predictable it is. Loss falls as a power law in the resources you
+          spend — compute, data, and parameters:
+        </p>
+        <pre className="formula"><code>L ~ C^(−α)</code></pre>
+        <p>
+          L is the loss, C is training compute, and α is a small positive
+          exponent: doubling the compute gives a predictable, diminishing
+          reduction in loss, not a sudden jump. The Chinchilla finding refined
+          this: for a fixed compute budget, model size and training data
+          should be scaled roughly together — a smaller model trained on much
+          more data often beats a bigger model trained on too little. That is
+          why pretraining is compute-dominated: capability is mostly bought
+          with FLOPs, and the bill for a frontier run is measured in tens of
+          millions of dollars of GPU time.
+        </p>
+        <LossCurve />
         <p>
           The key mental model: pretraining builds capability, SFT teaches
           the interface, RLHF aligns the behaviour. Most failures people
@@ -197,6 +256,22 @@ export default function App() {
           length. Practical tricks: KV caching (reuse the keys and values
           computed for earlier tokens), and summarising or retrieving instead
           of stuffing the whole history in.
+        </p>
+        <p>
+          <strong>KV cache, in depth:</strong> when the model processes a
+          token, each attention layer computes a key (K) and a value (V) for
+          it. On the next generation step those K and V values for all earlier
+          tokens are unchanged, so they are cached instead of recomputed —
+          each new token only needs its own K and V, then attends over the
+          cached ones. This is why generation has two very different regimes.
+          The first token (prefill) processes the whole prompt at once and is
+          compute-bound: lots of arithmetic, done in parallel. Every later
+          token (decode) is memory-bandwidth-bound: the arithmetic is tiny,
+          but the model must stream its weights and the growing KV cache
+          through memory for each single token. That is also why long contexts
+          get expensive in a second way — the cache itself grows with context
+          length, and serving many long conversations at once can run out of
+          GPU memory before it runs out of compute.
         </p>
         <TemperatureDemo />
       </section>
@@ -243,6 +318,131 @@ export default function App() {
           evals: a prompt tweak that feels better on one example can quietly
           break ten others, and only a suite catches that.
         </p>
+      </section>
+
+      <section className="module" id="building">
+        <p className="kicker">Module 7</p>
+        <h2>Building with LLMs</h2>
+        <p>
+          Everything so far was how a model works. This module is how you
+          use one: the three pieces every LLM app is built from are an API
+          call, a tool call, and a loop.
+        </p>
+        <h3>Calling an LLM API</h3>
+        <p>
+          You do not run the weights yourself — you send messages to a
+          hosted model and get a reply back. The messages have roles: the
+          system message sets the behaviour, the user message is the request,
+          and the assistant messages are the model&apos;s previous replies.
+          Temperature and max_tokens control the sampling from Module 5.
+          Pseudocode using the OpenAI-style client (key read from the
+          environment, never pasted into code):
+        </p>
+        <pre className="formula code-block"><code>{`from openai import OpenAI
+
+client = OpenAI()  # reads its key from the environment
+
+response = client.chat.completions.create(
+    model="gpt-...",
+    messages=[
+        {"role": "system",
+         "content": "You are a helpful assistant. Answer concisely."},
+        {"role": "user",
+         "content": "Explain attention in one paragraph."},
+    ],
+    temperature=0.7,
+    max_tokens=200,
+)
+print(response.choices[0].message.content)`}</code></pre>
+        <p>
+          The response is just text (plus metadata). There is no magic
+          channel: if you want the model to remember anything between calls,
+          you send the history back in as messages, which is why long
+          conversations cost more — every call re-sends the context.
+        </p>
+        <h3>Function calling</h3>
+        <p>
+          To let a model use a tool, you describe the tool as a JSON schema
+          and send it alongside the prompt. The model does not run the tool —
+          it outputs a structured call, and your code executes it:
+        </p>
+        <pre className="formula code-block"><code>{`{
+  "name": "get_weather",
+  "description": "Get the current weather for a city",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "city": {"type": "string", "description": "City name, e.g. Atlanta"}
+    },
+    "required": ["city"]
+  }
+}`}</code></pre>
+        <p>When the user asks about the weather, the model replies with a call instead of prose:</p>
+        <pre className="formula code-block"><code>{`{"name": "get_weather", "arguments": {"city": "Atlanta"}}`}</code></pre>
+        <p>
+          Your harness parses that JSON, runs your own get_weather function,
+          and feeds the result back to the model as a new message — usually
+          with role &ldquo;tool&rdquo; — so the model can answer using real
+          data. The model never actually runs code or touches the network; it
+          asks the harness to, which is why tool permissions and sandboxing
+          matter: a tool that can delete files or spend money should never be
+          handed to a model without limits.
+        </p>
+        <h3>The agent loop</h3>
+        <p>
+          An agent is that call-and-response wrapped in a loop: reason, act
+          (call a tool), observe the result, reason again. The whole pattern
+          fits in a few dozen lines:
+        </p>
+        <pre className="formula code-block"><code>{`MAX_STEPS = 8
+
+tools = [read_file, run_tests, edit_file]  # real functions, defined by you
+
+messages = [
+    {"role": "system",
+     "content": "You are a coding assistant. Use tools when needed."},
+    {"role": "user",
+     "content": "Find the bug in utils.py and fix it."},
+]
+
+for step in range(MAX_STEPS):
+    # 1. Reason: ask the model what to do next
+    reply = call_llm(messages, tools=tools)
+    messages.append(reply)
+
+    # 2. If it answered directly, we are done
+    if reply.tool_call is None:
+        break
+
+    # 3. Act: the harness runs the tool, not the model
+    print("Step", step, "calling", reply.tool_call.name)
+    try:
+        result = execute_tool(reply.tool_call)
+    except Exception as e:
+        result = "Tool failed: " + str(e)
+
+    # 4. Observe: feed the result back in and loop
+    messages.append({"role": "tool", "content": result})
+else:
+    print("Stopped: hit max steps without finishing")
+
+print(messages[-1].content)`}</code></pre>
+        <p>
+          The two details that make or break this loop are the guard rails:
+          a max-steps limit so a confused model cannot loop forever, and
+          errors fed back as observations so the model can recover from a
+          failed tool call instead of crashing. Everything else — planning,
+          memory, RAG from Module 6 — is extra context or extra tools bolted
+          onto this same loop.
+        </p>
+        <h3>Prompt engineering pitfalls</h3>
+        <ul>
+          <li><strong>Vague instructions:</strong> &ldquo;make it better&rdquo; has no testable meaning. Say what good looks like: format, length, audience, and what to do when unsure.</li>
+          <li><strong>No examples:</strong> one or two input/output examples (few-shot) usually beat a paragraph of description, especially for formats and edge cases.</li>
+          <li><strong>Stuffing too much context:</strong> a 100k-token prompt costs more, runs slower, and the model attends worse to the middle of it. Retrieve the relevant pieces instead (Module 6, RAG).</li>
+          <li><strong>No evals:</strong> a prompt that works on your one test can quietly break on the next ten. Write a small suite of cases with expected outcomes before you start tuning.</li>
+          <li><strong>Trusting the first answer:</strong> for anything that matters, ask for reasoning, verify against a tool or a source, and never let the model&apos;s confidence substitute for a check.</li>
+        </ul>
       </section>
 
       <section className="module" id="quiz">
