@@ -202,4 +202,40 @@ export const QUIZ_QUESTIONS = [
     explain:
       'RAG retrieves relevant documents and puts them in the prompt. The model still generates from its weights, but now conditioned on real, checkable context — which reduces (not eliminates) hallucination.',
   },
+  {
+    q: 'A 7B model in FP16 uses 14 GB. How much in INT4, and what changed?',
+    options: [
+      '3.5 GB; only the bytes per weight — same 7B parameters.',
+      '7 GB; half the parameters were removed.',
+      '28 GB; INT4 needs more calibration data.',
+      '14 GB; quantization does not change memory.',
+    ],
+    answer: 0,
+    explain:
+      'INT4 is 0.5 bytes per weight vs 2 for FP16, so 7B × 0.5 = 3.5 GB. The parameter count is unchanged — only the bytes per weight changed.',
+  },
+  {
+    q: 'LoRA with d = k = 4096, r = 8 trains ~0.39% of the parameters of full fine-tuning. What does LoRA shrink — the deployed model or the training cost?',
+    options: [
+      'The deployed model — the base weights get smaller.',
+      'The training cost — only the small B·A patch is trained; the base model size is unchanged.',
+      'The context window.',
+      'The number of attention heads.',
+    ],
+    answer: 1,
+    explain:
+      'LoRA freezes W₀ and trains only ΔW = B·A (65,536 parameters here). The patch can merge back into W₀, so the deployed model is the same size — what shrank is the cost of adapting it.',
+  },
+  {
+    q: 'When would you distill instead of quantize?',
+    options: [
+      'When you need a genuinely smaller, faster model that behaves like the big one — not just the same model stored in fewer bits.',
+      'When you want the same model to run cheaper on a laptop.',
+      'When you have no training data at all.',
+      'Distillation and quantization are the same thing.',
+    ],
+    answer: 0,
+    explain:
+      'Quantization keeps the same architecture and parameter count in fewer bits. Distillation trains a genuinely smaller student to imitate the teacher, so it is smaller and faster at inference.',
+  },
 ]

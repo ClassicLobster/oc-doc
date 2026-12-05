@@ -13,7 +13,7 @@ export default function Quiz() {
 
   return (
     <div className="demo">
-      <h3>Check your understanding — 5 questions</h3>
+      <h3>Check your understanding — {QUIZ_QUESTIONS.length} questions</h3>
       {QUIZ_QUESTIONS.map((q, qi) => {
         const picked = answers[qi]
         const correct = submitted && picked === q.answer

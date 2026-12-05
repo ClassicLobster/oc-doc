@@ -5,6 +5,7 @@ import AttentionExplorer from './components/AttentionExplorer.jsx'
 import TemperatureDemo from './components/TemperatureDemo.jsx'
 import TransformerDiagram from './components/TransformerDiagram.jsx'
 import LossCurve from './components/LossCurve.jsx'
+import ShrinkCalculator from './components/ShrinkCalculator.jsx'
 import Quiz from './components/Quiz.jsx'
 
 const MODULES = [
@@ -15,6 +16,7 @@ const MODULES = [
   { id: 'inference', n: '5', title: 'Inference' },
   { id: 'agents', n: '6', title: 'LLMs as agents' },
   { id: 'building', n: '7', title: 'Building with LLMs' },
+  { id: 'shrinking', n: '8', title: 'Making a big model small' },
 ]
 
 export default function App() {
@@ -443,6 +445,123 @@ print(messages[-1].content)`}</code></pre>
           <li><strong>No evals:</strong> a prompt that works on your one test can quietly break on the next ten. Write a small suite of cases with expected outcomes before you start tuning.</li>
           <li><strong>Trusting the first answer:</strong> for anything that matters, ask for reasoning, verify against a tool or a source, and never let the model&apos;s confidence substitute for a check.</li>
         </ul>
+      </section>
+
+      <section className="module" id="shrinking">
+        <p className="kicker">Module 8</p>
+        <h2>Making a big model small</h2>
+        <p>
+          A 7B-parameter model is not 7&nbsp;billion of anything abstract — it is
+          7&nbsp;billion weights, and each weight costs bytes. Shrinking a model
+          means attacking one of three things: the bytes per weight, the number of
+          weights, or the cost of adapting the weights to your task. Those are
+          three different operations, and confusing them is the most common mistake
+          in this area.
+        </p>
+        <pre className="formula"><code>memory = parameters × bytes per parameter</code></pre>
+        <p>
+          For a 7B model: FP32 (4 bytes) is 28 GB, FP16/BF16 (2 bytes) is 14 GB,
+          INT8 (1 byte) is 7 GB, INT4 (0.5 bytes) is 3.5 GB. So INT4 is 8× smaller
+          than FP32 before any quality loss is considered — and quality loss is real
+          and varies by model, method, and calibration data, so this module gives
+          no percentage for it.
+        </p>
+
+        <h3>Quantization: fewer bits per weight</h3>
+        <p>
+          Same architecture, same parameter count — each weight is stored in fewer
+          bits. A weight x is mapped to an integer with a scale s and a zero-point z:
+        </p>
+        <pre className="formula"><code>x_q = round(x / s) + z,   x̂ = s · (x_q − z)</code></pre>
+        <p>
+          INT8 spans −128…127. FP16 → INT8 halves memory; FP16 → INT4 quarters it.
+          Two flavours: PTQ (post-training quantization — no retraining, fast, small
+          quality drop) vs QAT (quantization-aware training — retrain with fake
+          quantization in the loop, better quality, more work). The weights that hurt
+          most are the outliers, a few very large weights; per-channel or grouped
+          scales (GPTQ, AWQ) exist to handle them. Use quantization when you want
+          the <em>same</em> model to run cheaper and faster, e.g. on a laptop or phone.
+        </p>
+
+        <h3>Distillation: a big teacher trains a small student</h3>
+        <p>
+          Train a genuinely smaller student model to imitate a large teacher — not
+          just the teacher&apos;s right answers, but its whole probability
+          distribution over answers (&ldquo;dark knowledge&rdquo;: how wrong the
+          runner-up answers were). Temperature T softens both distributions:
+        </p>
+        <pre className="formula"><code>L = α·CE(y, student) + (1−α)·T²·KL(softmax(teacher/T), softmax(student/T))</code></pre>
+        <p>
+          The student has fewer layers and a smaller hidden size, so it is faster
+          at inference, not just smaller on disk. Use distillation when you need a
+          small model that behaves like the big one — and you have the teacher plus
+          the data and compute to train the student.
+        </p>
+
+        <h3>LoRA: freeze the model, train a tiny patch</h3>
+        <p>
+          Keep the base weights W₀ frozen and learn only a low-rank update
+          ΔW = B·A, scaled by α/r. Note the correct form:
+        </p>
+        <pre className="formula"><code>W′ = W₀ + (α/r) · B·A</code></pre>
+        <p>
+          W₀ is d×k; B is d×r and A is r×k, with r ≪ min(d, k). Worked count
+          (exact arithmetic): d = k = 4096, r = 8 → trainable parameters are
+          2 × 4096 × 8 = 65,536, versus 4096 × 4096 = 16,777,216 for full
+          fine-tuning — about 0.39%. At inference the patch can be merged back
+          into W₀, so there is no extra latency. Use LoRA when you want to
+          <em>adapt</em> a model to your task or data on a small budget. The common
+          confusion to call out: LoRA shrinks the <em>training</em> cost, not the
+          deployed model size.
+        </p>
+
+        <h3>Which one, when?</h3>
+        <ul>
+          <li><strong>Same model, run it cheaper/faster:</strong> quantization.</li>
+          <li><strong>A smaller model that acts like the big one:</strong> distillation.</li>
+          <li><strong>Teach a model your task on a small budget:</strong> LoRA (fine-tuning).</li>
+          <li><strong>All three together:</strong> common in practice — distill, then LoRA-adapt, then quantize to deploy.</li>
+        </ul>
+
+        <h3>Qwen4 in the wild: all of this in one model</h3>
+        <p>
+          Qwen4-35B-A3B, released 2026-12-04, is a real model you can
+          download that uses every idea in this module at once. Its main
+          network is ~35B parameters, but only ~3.8B are active per token:
+          8 of 256 routed experts fire, plus one shared expert. A further
+          ~20.5B parameters sit in a per-layer n-gram embedding table —
+          about 56B total on disk — yet each token reads only 16 rows of
+          it. Parameter count, active parameters, and disk size are three
+          different numbers, and confusing them is the same mistake as
+          confusing a model&apos;s size with its cost per token.
+        </p>
+        <p>
+          Its 40 layers repeat a four-layer pattern ten times: three
+          Gated DeltaNet layers, which update a fixed-size memory as they
+          read each token, then one sparse-attention layer that can look
+          back at individual distant tokens. That hybrid is what buys the
+          1M-token context without paying full quadratic attention over
+          the whole window. A multi-token prediction head drafts extra
+          tokens for speculative decoding — Hugging Face reports +22%
+          speed on Apple Silicon M5 with the Q4 quant.
+        </p>
+        <p>
+          And it ships quantized: the Q4_K_M GGUF is a 36 GB file needing
+          21.9 GB of resident RAM, so it runs on a 32 GB Apple Silicon
+          Mac. Same weights, fewer bits — the quantization arithmetic
+          from the top of this module, as a download. To adapt it, the
+          official reference pipeline fine-tunes with a LoRA adapter:
+          freeze the base, train the patch.
+        </p>
+        <p>
+          Benchmarks in the release are vendor-reported, so treat them as
+          Qwen&apos;s numbers, not independent verification. The
+          architecture and the download sizes above are the verifiable
+          part — and they are the point: shrinking is not a textbook
+          exercise, it is how a 2026 flagship open model is built to run
+          on one machine.
+        </p>
+        <ShrinkCalculator />
       </section>
 
       <section className="module" id="quiz">
