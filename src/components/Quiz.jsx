@@ -60,7 +60,7 @@ export default function Quiz() {
         <>
           <p className="result">
             You scored {score} / {QUIZ_QUESTIONS.length}
-            {score === QUIZ_QUESTIONS.length ? ' — perfect. You have the core mental model.' : score >= 3 ? ' — solid. Re-read the explanations for the ones you missed.' : ' — worth re-reading modules 1, 3 and 5 above.'}
+            {score === QUIZ_QUESTIONS.length ? ' — perfect. You have the core mental model.' : score >= 3 ? ' — solid. Re-read the explanations for the ones you missed.' : ' — worth re-reading modules 1, 3 and 5.'}
           </p>
           <button
             type="button"
